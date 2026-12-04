@@ -201,6 +201,14 @@ def main():
           approve.effective_modes({"userMode": "157", "userModes": ["101", "157"]})
           == ["101", "157"])
 
+    print("\n场景十二：密码登录缺配置时明确报错")
+    try:
+        approve.oauth_request({}, {})
+        ok = False
+    except RuntimeError as e:
+        ok = "oauthClient" in str(e)
+    check("缺 oauthClient 时明确报错", ok)
+
     print("\n" + "=" * 56)
     print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项")
     for f in FAIL:

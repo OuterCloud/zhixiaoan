@@ -2,6 +2,7 @@
 # 智校安请假自动审批 —— 后台常驻管理
 #
 #   ./run.sh login        登录：会提示你粘贴微信里的链接（只在需要时做一次）
+#   ./run.sh login-password  用账号密码登录，拿 refresh_token，之后自动续期
 #   ./run.sh token        换登录态：回车后直接粘贴链接（不用加引号）
 #   ./run.sh start        后台启动（每 60 秒扫一次，自动审批）
 #   ./run.sh start 30     同上，改成每 30 秒
@@ -9,7 +10,7 @@
 #   ./run.sh status       看状态
 #   ./run.sh log          实时看日志（Ctrl+C 退出，不影响运行）
 #
-# 登录信息约 24 小时有效。启动时若发现没登录或已过期，会直接提示你粘贴链接；
+# 登录信息约 24 小时有效。过期后可以粘贴新链接，或用 ./run.sh login-password 自动续期。
 # 后台运行时没法弹提示，就另开终端跑一次 ./run.sh login。
 #
 # 前台直接跑也行：python3 approve.py --for-real
@@ -31,6 +32,10 @@ case "$1" in
         shift
         "$PY" approve.py --login "$@"
         ;;
+    login-password)
+        cd "$DIR"
+        "$PY" approve.py --login-password
+        ;;
     start)
         if running; then
             echo "已经在跑了（PID $(cat "$PIDFILE")）。要重启先 ./run.sh stop"
@@ -40,9 +45,9 @@ case "$1" in
         mkdir -p "$DIR/logs"
         cd "$DIR"
         # 后台跑没法弹交互提示，所以先检查登录状态，缺了就先去登录
-        if ! "$PY" -c "import approve,sys; c=approve.load_config(require=False); e=approve.token_expiry(c.get('token') or ''); sys.exit(0 if (all(c.get(k) for k in approve.REQUIRED) and e and e>approve.now()) else 1)"; then
+        if ! "$PY" -c "import approve,sys; c=approve.load_config(require=False); e=approve.token_expiry(c.get('token') or ''); ok=all(c.get(k) for k in approve.REQUIRED) and ((e and e>approve.now()) or c.get('refreshToken')); sys.exit(0 if ok else 1)"; then
             echo "✗ 还没有有效的登录信息，后台运行没法提示你粘贴。"
-            echo "  请先执行：  ./run.sh login"
+            echo "  请先执行：  ./run.sh login   或   ./run.sh login-password"
             echo "  登录完再跑：./run.sh start"
             exit 1
         fi

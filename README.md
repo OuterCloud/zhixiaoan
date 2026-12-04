@@ -36,14 +36,18 @@ python3 approve.py
 - 守护过程中登录过期 → 程序**暂停但不退出**，日志里提示你到另一个终端跑
   `./run.sh login`，登录完自动接上，不用重启。
 
-> 登录态来自微信里点开的链接，约 24 小时有效，过期后需要重新粘贴。
-> 程序不保存账号密码，也没有后台刷新。链接只在你主动粘贴时解析，不读剪贴板。
+> 登录态来自微信里点开的链接，约 24 小时有效；没配密码登录时，过期后需要重新粘贴。
+> 用 `./run.sh login-password` 登录一次会拿到 refresh_token，之后过期自动续期，不用再管。
+> 密码只用于换 token、不保存；链接只在你主动粘贴时解析，不读剪贴板。
+>
+> 密码登录需要 `config.json` 里有 `oauthClient`（OAuth 客户端凭据），它和 token 一样不会进仓库。
 
 ## 常用命令
 
 | 命令 | 作用 |
 | --- | --- |
 | `./run.sh login` | 登录（提示你粘贴链接），完了就退出 |
+| `./run.sh login-password` | 用账号密码登录，拿 refresh_token，之后过期自动续期 |
 | `./run.sh start` | 后台启动，每 60 秒扫一次 |
 | `./run.sh start 30` | 同上，改成每 30 秒 |
 | `./run.sh stop` / `status` / `log` | 停止 / 看状态 / 跟日志 |
@@ -116,7 +120,7 @@ python3 approve.py --for-real --interval 30    # 前台，改成 30 秒一轮
 改动脚本后跑一下自测确认没写坏：
 
 ```sh
-python3 selftest.py     # 期望：通过 30 项，失败 0 项
+python3 selftest.py     # 期望：通过 31 项，失败 0 项
 ```
 
 > `config.json`、`logs/`、`.profile/`、`capture/`、`token.txt`、`js/` 都已在 `.gitignore` 里，

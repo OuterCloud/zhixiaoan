@@ -28,6 +28,7 @@
 import argparse
 import base64
 import datetime
+import getpass
 import json
 import re
 import shutil
@@ -46,6 +47,7 @@ LOG_DIR = ROOT / "logs"
 BASE = "https://cloud.zuyxa.com/api"
 LIST_URL = BASE + "/vacate-attendance-service/vacate/studentVacate/vacateApproveList"
 APPROVE_URL = BASE + "/vacate-attendance-service/vacate/studentVacate/approve"
+OAUTH_URL = BASE + "/authorization-server/oauth/token"
 
 CONFIG_TEMPLATE = {
     "token": "",
@@ -285,6 +287,82 @@ def prompt_for_link(reason):
         return True
 
 
+# ------------------------------------------------- 账号密码登录 / 自动续期
+
+def oauth_request(cfg, params, timeout=40):
+    """调 OAuth 端点换 token。成功返回带 access_token 的 dict。"""
+    client = cfg.get("oauthClient")
+    if not client:
+        raise RuntimeError("config.json 缺少 oauthClient（OAuth 客户端凭据）")
+    url = OAUTH_URL + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, data=b"", method="POST")
+    req.add_header("Authorization", client)
+    req.add_header("accept", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+    except TimeoutError:
+        raise RuntimeError(f"请求超时（{timeout} 秒没有响应）") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"连不上服务器：{e.reason}") from None
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"返回的不是 JSON：{raw[:300]}") from None
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    if not data.get("access_token"):
+        msg = (data.get("error_description") or data.get("error")
+               or payload.get("mesg") or raw[:200])
+        raise RuntimeError(f"登录失败：{msg}")
+    return data
+
+
+def apply_oauth(cfg, data):
+    """把 OAuth 返回的 token 写进配置，返回新 token 的过期时间。"""
+    cfg["token"] = data["access_token"]
+    if data.get("refresh_token"):
+        cfg["refreshToken"] = data["refresh_token"]
+    save_config(cfg)
+    return token_expiry(cfg["token"])
+
+
+def login_with_password():
+    """用账号密码登录。密码只用于本次请求，不落盘。"""
+    cfg = load_config(require=False)
+    missing = [k for k in ("personId", "organCode", "userMode", "tenant") if not cfg.get(k)]
+    if missing:
+        raise SystemExit(f"config.json 还缺 {', '.join(missing)}：先用链接登录一次，再用密码登录")
+    if not sys.stdin.isatty():
+        raise SystemExit("这里不是终端，没法输入账号密码。请在终端里运行：./run.sh login-password")
+    print("用账号密码登录（密码只用于本次请求，不会保存）")
+    username = input("账号（手机号/工号）：").strip()
+    if not username:
+        raise SystemExit("没有输入账号")
+    password = getpass.getpass("密码（输入时不会显示）：")
+    if not password:
+        raise SystemExit("没有输入密码")
+    data = oauth_request(cfg, {
+        "grant_type": "web", "scope": "read", "username": username,
+        "password": password, "verify_code_ignore": "true"})
+    exp = apply_oauth(cfg, data)
+    log("✓ 密码登录成功" + (f"，有效期到 {exp:%m-%d %H:%M}" if exp else ""))
+    if cfg.get("refreshToken"):
+        log("✓ 已保存 refresh_token，以后过期会自动续期")
+    return 0
+
+
+def refresh_access_token(cfg):
+    """用 refresh_token 换新的 access_token。"""
+    token = cfg.get("refreshToken")
+    if not token:
+        raise RuntimeError("没有 refresh_token")
+    data = oauth_request(cfg, {
+        "grant_type": "refresh_token", "scope": "read", "refresh_token": token})
+    return apply_oauth(cfg, data)
+
+
 def request_json(url, cfg, method="GET", params=None, body=None, timeout=40):
     """发请求。平台偶尔会很慢，所以读超时给到 40 秒；超时单独提示，别甩英文异常。"""
     if params:
@@ -510,6 +588,14 @@ def run_daemon(args):
 
             # --- 没登录 / 登录过期 ---
             if no_login or expired:
+                if expired and cfg.get("refreshToken"):
+                    try:
+                        new_exp = refresh_access_token(cfg)
+                        log(f"✓ 已自动续期（有效期到 {new_exp:%m-%d %H:%M}），继续审批。")
+                        token_state = "ok"
+                        continue
+                    except RuntimeError as e:
+                        log(f"✗ 自动续期失败：{e}")
                 if interactive:
                     reason = "登录信息已过期" if expired else "还没有登录信息"
                     if not prompt_for_link(reason):
@@ -589,6 +675,8 @@ def main():
                     help="只做登录（提示你粘贴链接），完了就退出")
     ap.add_argument("--force", action="store_true",
                     help="配合 --login：当前登录还有效也强制重新粘贴")
+    ap.add_argument("--login-password", action="store_true",
+                    help="用账号密码登录（拿 refresh_token，之后自动续期）")
     ap.add_argument("--interval", type=int, default=60,
                     help="扫描间隔秒数，默认 60")
     ap.add_argument("--heartbeat", type=int, default=600,
@@ -603,6 +691,9 @@ def main():
 
     if args.set_token:
         return set_token_from_link(args.set_token)
+
+    if args.login_password:
+        return login_with_password()
 
     # --login：只登录，完了就走
     if args.login:
@@ -626,6 +717,13 @@ def main():
     cfg = load_config(require=False)
     has_token = bool(cfg.get("token"))
     exp = token_expiry(cfg["token"]) if has_token else None
+    if (not has_token or (exp is not None and exp <= now())) and cfg.get("refreshToken"):
+        try:
+            exp = refresh_access_token(cfg)
+            has_token = True
+            log(f"✓ 已自动续期（有效期到 {exp:%m-%d %H:%M}）")
+        except RuntimeError as e:
+            log(f"✗ 自动续期失败：{e}")
     needs_login = (not has_token) or (exp is not None and exp <= now())
     scope = f"只处理 {args.date} 提交的" if args.date else "只处理请假还没结束的"
 
