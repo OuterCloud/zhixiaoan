@@ -614,14 +614,24 @@ def run_daemon(args):
                         continue
                     except RuntimeError as e:
                         log(f"✗ 自动续期失败：{e}")
-                if cfg.get("wechatTokenSync") and time.time() - last_sync >= 60:
-                    last_sync = time.time()
-                    try:
-                        if sync_token_from_wechat(cfg):
-                            token_state = "ok"
-                            continue
-                    except RuntimeError as e:
-                        log(f"✗ 微信同步失败：{e}")
+                if cfg.get("wechatTokenSync"):
+                    if time.time() - last_sync >= 60:
+                        last_sync = time.time()
+                        try:
+                            if sync_token_from_wechat(cfg):
+                                token_state = "ok"
+                                continue
+                        except RuntimeError as e:
+                            if token_state != "waiting":
+                                log(f"✗ 微信同步失败：{e}")
+                    if token_state != "waiting":
+                        log("=" * 62)
+                        log("【登录已过期】等待微信里的智校安页面刷新 token（每 60 秒重试）。")
+                        log("  在微信里打开一次智校安页面即可，程序会自动接上。")
+                        log("=" * 62)
+                        token_state = "waiting"
+                    time.sleep(min(args.interval, 5))
+                    continue
                 if interactive:
                     reason = "登录信息已过期" if expired else "还没有登录信息"
                     if not prompt_for_link(reason):
@@ -792,9 +802,11 @@ def main():
             log("⚠ 一小时内会过期，到时程序会提示你重新登录")
     log("=" * 62)
 
-    # 需要登录：终端里就直接问；后台跑则提示去别的终端登录
+    # 需要登录：开启了微信同步就等它自动接上；否则终端里直接问
     if needs_login:
-        if sys.stdin.isatty():
+        if cfg.get("wechatTokenSync") and daemon_mode:
+            log("⚠ 当前 token 不可用，启动后每 60 秒尝试从微信本地同步。")
+        elif sys.stdin.isatty():
             reason = "登录信息已过期" if has_token else "还没有登录信息"
             if not prompt_for_link(reason):
                 log("没有得到登录信息，退出。")
