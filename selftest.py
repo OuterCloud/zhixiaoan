@@ -209,6 +209,32 @@ def main():
         ok = "oauthClient" in str(e)
     check("缺 oauthClient 时明确报错", ok)
 
+    print("\n场景十三：从微信本地存储找 token")
+    import base64 as b64
+    import wechat_token
+
+    def fake_jwt(exp, cid="zhi_xiao_an"):
+        head = b64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').rstrip(b"=").decode()
+        body = b64.urlsafe_b64encode(
+            json.dumps({"exp": exp, "client_id": cid}).encode()).rstrip(b"=").decode()
+        return f"{head}.{body}.signature"
+
+    wxroot = Path(tempfile.mkdtemp(prefix="zxawx-"))
+    leveldb = wxroot / "multitab_x" / "Local Storage" / "leveldb"
+    leveldb.mkdir(parents=True)
+    now_ts = int(approve.now().timestamp())
+    good = fake_jwt(now_ts + 3600)
+    expired = fake_jwt(now_ts - 3600)
+    other = fake_jwt(now_ts + 7200, "someone_else")
+    (leveldb / "000001.log").write_bytes(
+        b"\x00pro__Access-Token\x00" + expired.encode() + b"\x00"
+        + other.encode() + b"\x00" + good.encode())
+
+    found = wechat_token.find_token(root=wxroot, now=approve.now())
+    check("找到未过期的 token", found is not None and found[1] == good)
+    check("忽略已过期的 token", found is not None and found[1] != expired)
+    check("忽略其他 client_id", found is not None and found[1] != other)
+
     print("\n" + "=" * 56)
     print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项")
     for f in FAIL:

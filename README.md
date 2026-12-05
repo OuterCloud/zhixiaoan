@@ -27,20 +27,34 @@ python3 approve.py
 
 ## 登录信息怎么来
 
-`token` 就在微信提醒的「查看详情」链接里，一个链接带齐了
-`token / personId / organCode / userMode / tenant` 全套信息，所以不需要你额外填任何东西。
+登录态有三种来源，程序会按顺序自动尝试：
 
-- 启动时若发现没登录或已过期 → **直接提示你粘贴**，粘完立刻开始工作。
-- 后台运行的 `./run.sh start` 没法弹交互提示，所以它会**先检查登录状态**；
-  缺了就让你先跑一次 `./run.sh login`，而不是默默启动然后在后台空转。
-- 守护过程中登录过期 → 程序**暂停但不退出**，日志里提示你到另一个终端跑
-  `./run.sh login`，登录完自动接上，不用重启。
+1. **refresh_token 续期**：`./run.sh login-password` 用账号密码登录一次，之后过期自动换新
+2. **微信本地同步**：`config.json` 里 `wechatTokenSync: true` 时，直接从这台 Mac 微信的网页存储里取最新 token（macOS）
+3. **提醒链接**：链接里还带 `token / personId` 时，用 `./run.sh token` 手动粘贴
 
-> 登录态来自微信里点开的链接，约 24 小时有效；没配密码登录时，过期后需要重新粘贴。
-> 用 `./run.sh login-password` 登录一次会拿到 refresh_token，之后过期自动续期，不用再管。
-> 密码只用于换 token、不保存；链接只在你主动粘贴时解析，不读剪贴板。
->
-> 密码登录需要 `config.json` 里有 `oauthClient`（OAuth 客户端凭据），它和 token 一样不会进仓库。
+- 启动时若没登录或已过期 → 先自动续期/同步，都不行才提示你粘贴链接。
+- 后台运行的 `./run.sh start` 没法弹交互提示，所以会先检查登录状态；缺了会提示你先登录。
+- 守护过程中过期 → 自动续期/同步；再不行就暂停但不退出，提示你处理。
+
+> 登录态约 24 小时有效。密码只用于换 token、不保存；链接只在你主动粘贴时解析，不读剪贴板。
+> 密码登录需要 `config.json` 里的 `oauthClient`（OAuth 客户端凭据），它和 token 一样不会进仓库。
+> 微信同步只扫描 token 字符串，不解析聊天记录。
+
+### 从微信本地同步 token（macOS）
+
+微信里打开过智校安页面后，前端会把 token 写进本机的 Chromium Local Storage：
+
+```
+~/Library/Containers/com.tencent.xinWeChat/.../radium/web/profiles/*/Local Storage/leveldb
+```
+
+`wechat_token.py` 只从这些文件里找形如 JWT 的字符串，按 `client_id` 过滤，取未过期里有效期最晚的一个。
+
+- 开启：`config.json` 里 `"wechatTokenSync": true`
+- 手动同步：`./run.sh sync-token`
+- 守护运行时：token 过期会每 60 秒尝试一次同步，取到就自动接上
+- 前提：微信里打开过智校安页面；token 过期后需要重新打开一次页面才会写入新 token
 
 ## 常用命令
 
@@ -53,6 +67,7 @@ python3 approve.py
 | `./run.sh stop` / `status` / `log` | 停止 / 看状态 / 跟日志 |
 | `./run.sh token` | 换登录态：回车后直接粘贴链接，不用加引号（推荐） |
 | `./run.sh token '<链接>'` | 直接传参；链接里有 `&`，必须加引号 |
+| `./run.sh sync-token` | 从微信本地存储同步 token（macOS，需开启 `wechatTokenSync`） |
 | `python3 approve.py --for-real` | 前台常驻，占着当前终端（登录提示最直观） |
 | `python3 approve.py --for-real --once` | 只扫一轮就退出 |
 | `python3 approve.py --for-real --date 2026-11-13 --once` | 只补批该日期提交的（不看请假是否结束） |
@@ -111,6 +126,7 @@ python3 approve.py --for-real --interval 30    # 前台，改成 30 秒一轮
 | `selftest.py` | 离线自测：假数据验证筛选/去重/重试逻辑，不连服务器 |
 | `probe.py` | 接口探针：用真实浏览器打开某页面，打印它调用的接口。登录态读 `config.json`，以后系统改版时用它重新摸接口 |
 | `capture.py` | 抓包器：交互式录制页面全部 fetch/XHR，含请求响应体 |
+| `wechat_token.py` | 从 macOS 微信本地存储里找智校安 token（配合 `wechatTokenSync`） |
 
 > `probe.py` / `capture.py` 需要 Playwright（日常审批用不到，只在系统改版、要重新摸接口时才用）。
 > 需要时现装即可：`python3 -m venv .venv && .venv/bin/pip install playwright`，
@@ -120,7 +136,7 @@ python3 approve.py --for-real --interval 30    # 前台，改成 30 秒一轮
 改动脚本后跑一下自测确认没写坏：
 
 ```sh
-python3 selftest.py     # 期望：通过 31 项，失败 0 项
+python3 selftest.py     # 期望：通过 34 项，失败 0 项
 ```
 
 > `config.json`、`logs/`、`.profile/`、`capture/`、`token.txt`、`js/` 都已在 `.gitignore` 里，

@@ -4,6 +4,7 @@
 #   ./run.sh login        登录：会提示你粘贴微信里的链接（只在需要时做一次）
 #   ./run.sh login-password  用账号密码登录，拿 refresh_token，之后自动续期
 #   ./run.sh token        换登录态：回车后直接粘贴链接（不用加引号）
+#   ./run.sh sync-token   从微信本地存储同步 token（macOS）
 #   ./run.sh start        后台启动（每 60 秒扫一次，自动审批）
 #   ./run.sh start 30     同上，改成每 30 秒
 #   ./run.sh stop         停止
@@ -97,8 +98,12 @@ case "$1" in
             "$PY" approve.py --login --force
         fi
         ;;
+    sync-token)
+        cd "$DIR"
+        "$PY" approve.py --sync-token
+        ;;
     *)
-        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
         exit 1
         ;;
 esac

@@ -40,6 +40,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import wechat_token
+
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
 LOG_DIR = ROOT / "logs"
@@ -56,6 +58,7 @@ CONFIG_TEMPLATE = {
     "userMode": "",
     "userModes": [],
     "tenant": "",
+    "wechatTokenSync": False,
     "approveNote": "同意",
 }
 
@@ -363,6 +366,20 @@ def refresh_access_token(cfg):
     return apply_oauth(cfg, data)
 
 
+def sync_token_from_wechat(cfg):
+    """从微信本地存储取一个有效 token 写进配置；没开启返回 None。"""
+    if not cfg.get("wechatTokenSync"):
+        return None
+    found = wechat_token.find_token()
+    if not found:
+        raise RuntimeError("微信本地没有有效的 token（先在微信里打开一次智校安页面）")
+    exp, token = found
+    cfg["token"] = token
+    save_config(cfg)
+    log(f"✓ 已从微信本地同步 token（有效期到 {exp:%m-%d %H:%M}）")
+    return exp
+
+
 def request_json(url, cfg, method="GET", params=None, body=None, timeout=40):
     """发请求。平台偶尔会很慢，所以读超时给到 40 秒；超时单独提示，别甩英文异常。"""
     if params:
@@ -576,6 +593,7 @@ def run_daemon(args):
     noted = set()                       # 已解释过「为什么不批」的单号，避免每轮重复提示
     scans = ok_total = fail_total = 0
     last_beat = 0.0
+    last_sync = 0.0
     token_state = None
     interactive = sys.stdin.isatty()    # 终端里跑才问得出来，后台跑不行
 
@@ -596,6 +614,14 @@ def run_daemon(args):
                         continue
                     except RuntimeError as e:
                         log(f"✗ 自动续期失败：{e}")
+                if cfg.get("wechatTokenSync") and time.time() - last_sync >= 60:
+                    last_sync = time.time()
+                    try:
+                        if sync_token_from_wechat(cfg):
+                            token_state = "ok"
+                            continue
+                    except RuntimeError as e:
+                        log(f"✗ 微信同步失败：{e}")
                 if interactive:
                     reason = "登录信息已过期" if expired else "还没有登录信息"
                     if not prompt_for_link(reason):
@@ -687,10 +713,22 @@ def main():
                     help="只通过这些请假类型，逗号分隔，如「病假,事假」；默认不限")
     ap.add_argument("--set-token", metavar="链接",
                     help="直接把链接作为参数传入，不进入交互")
+    ap.add_argument("--sync-token", action="store_true",
+                    help="从微信本地存储同步 token（macOS，需 config 开启 wechatTokenSync）")
     args = ap.parse_args()
 
     if args.set_token:
         return set_token_from_link(args.set_token)
+
+    if args.sync_token:
+        cfg = load_config(require=False)
+        if not cfg.get("wechatTokenSync"):
+            raise SystemExit("config.json 里没有开启 wechatTokenSync")
+        try:
+            sync_token_from_wechat(cfg)
+        except RuntimeError as e:
+            raise SystemExit(str(e))
+        return 0
 
     if args.login_password:
         return login_with_password()
@@ -724,6 +762,14 @@ def main():
             log(f"✓ 已自动续期（有效期到 {exp:%m-%d %H:%M}）")
         except RuntimeError as e:
             log(f"✗ 自动续期失败：{e}")
+    if (not has_token or (exp is not None and exp <= now())) and cfg.get("wechatTokenSync"):
+        try:
+            new_exp = sync_token_from_wechat(cfg)
+            if new_exp:
+                has_token = True
+                exp = new_exp
+        except RuntimeError as e:
+            log(f"✗ 微信同步失败：{e}")
     needs_login = (not has_token) or (exp is not None and exp <= now())
     scope = f"只处理 {args.date} 提交的" if args.date else "只处理请假还没结束的"
 
