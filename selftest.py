@@ -224,14 +224,16 @@ def main():
     leveldb.mkdir(parents=True)
     now_ts = int(approve.now().timestamp())
     good = fake_jwt(now_ts + 3600)
+    default_tok = fake_jwt(now_ts + 5400, "default")
     expired = fake_jwt(now_ts - 3600)
     other = fake_jwt(now_ts + 7200, "someone_else")
     (leveldb / "000001.log").write_bytes(
         b"\x00pro__Access-Token\x00" + expired.encode() + b"\x00"
-        + other.encode() + b"\x00" + good.encode())
+        + other.encode() + b"\x00" + good.encode() + b"\x00" + default_tok.encode())
 
     found = wechat_token.find_token(root=wxroot, now=approve.now())
-    check("找到未过期的 token", found is not None and found[1] == good)
+    check("找到有效期最晚的 token", found is not None and found[1] == default_tok)
+    check("也接受 client_id=default", found is not None and found[1] == default_tok)
     check("忽略已过期的 token", found is not None and found[1] != expired)
     check("忽略其他 client_id", found is not None and found[1] != other)
 

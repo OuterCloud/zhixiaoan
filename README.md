@@ -136,7 +136,7 @@ python3 approve.py --for-real --interval 30    # 前台，改成 30 秒一轮
 改动脚本后跑一下自测确认没写坏：
 
 ```sh
-python3 selftest.py     # 期望：通过 34 项，失败 0 项
+python3 selftest.py     # 期望：通过 35 项，失败 0 项
 ```
 
 > `config.json`、`logs/`、`.profile/`、`capture/`、`token.txt`、`js/` 都已在 `.gitignore` 里，

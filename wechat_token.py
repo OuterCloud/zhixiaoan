@@ -16,7 +16,8 @@ import json
 import re
 from pathlib import Path
 
-CLIENT_ID = "zhi_xiao_an"
+# 平台登录签发的 client_id 会变，这两个都见过
+CLIENT_IDS = ("zhi_xiao_an", "default")
 
 PROFILE_ROOT = (Path.home() / "Library/Containers/com.tencent.xinWeChat"
                 / "Data/Documents/app_data/radium/web/profiles")
@@ -33,7 +34,7 @@ def _claims(token):
         return None
 
 
-def find_token(root=None, client_id=CLIENT_ID, now=None):
+def find_token(root=None, client_ids=CLIENT_IDS, now=None):
     """返回 (过期时间, token)；多个候选取有效期最晚的。"""
     root = Path(root) if root else PROFILE_ROOT
     now = now or datetime.datetime.now()
@@ -52,7 +53,7 @@ def find_token(root=None, client_id=CLIENT_ID, now=None):
             for raw in JWT_RE.findall(data):
                 token = raw.decode("ascii", "ignore")
                 claims = _claims(token)
-                if not claims or claims.get("client_id") != client_id:
+                if not claims or claims.get("client_id") not in client_ids:
                     continue
                 exp = claims.get("exp")
                 if not isinstance(exp, (int, float)):
