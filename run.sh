@@ -46,7 +46,7 @@ case "$1" in
         mkdir -p "$DIR/logs"
         cd "$DIR"
         # 后台跑没法弹交互提示，所以先检查登录状态，缺了就先去登录
-        if ! "$PY" -c "import approve,sys; c=approve.load_config(require=False); e=approve.token_expiry(c.get('token') or ''); ok=all(c.get(k) for k in approve.REQUIRED) and ((e and e>approve.now()) or c.get('refreshToken')); sys.exit(0 if ok else 1)"; then
+        if ! "$PY" -c "import approve,sys; c=approve.load_config(require=False); e=approve.token_expiry(c.get('token') or ''); ok=all(c.get(k) for k in approve.REQUIRED) and ((e and e>approve.now()) or c.get('refreshToken') or c.get('wechatTokenSync')); sys.exit(0 if ok else 1)"; then
             echo "✗ 还没有有效的登录信息，后台运行没法提示你粘贴。"
             echo "  请先执行：  ./run.sh login   或   ./run.sh login-password"
             echo "  登录完再跑：./run.sh start"
